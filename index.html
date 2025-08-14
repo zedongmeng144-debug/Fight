@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>格ゲー完全版</title>
+<style>
+body{margin:0;background:#000;} canvas{display:block;margin:auto;background:#000;}
+#restart{display:none;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+padding:20px;font-size:24px;background:#fff;cursor:pointer;}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="800" height="400"></canvas>
+<div id="restart">Restart</div>
+<script>
+// ----- Canvas -----
+const canvas=document.getElementById("gameCanvas");
+const ctx=canvas.getContext("2d");
+const restartBtn=document.getElementById("restart");
+
+// ----- 音声 -----
+const bgm=new Audio("https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3");
+bgm.loop=true; bgm.volume=0.3; bgm.play();
+const punchSound=new Audio("https://freesound.org/data/previews/82/82685_1022653-lq.mp3");
+const hitSound=new Audio("https://freesound.org/data/previews/82/82689_1022653-lq.mp3");
+const koSound=new Audio("https://freesound.org/data/previews/331/331912_3248244-lq.mp3");
+const specialSound=new Audio("https://freesound.org/data/previews/186/186942_3248244-lq.mp3");
+const startSound=new Audio("https://freesound.org/data/previews/186/186942_3248244-lq.mp3");
+
+// ----- Sprite -----
+class Sprite{
+  constructor(src,frameWidth,frameHeight,frames){
+    this.img=new Image(); this.img.src=src;
+    this.frameWidth=frameWidth; this.frameHeight=frameHeight; this.frames=frames; this.currentFrame=0;
+  }
+  draw(ctx,x,y){ ctx.drawImage(this.img,this.currentFrame*this.frameWidth,0,this.frameWidth,this.frameHeight,x,y,this.frameWidth,this.frameHeight);
+  this.currentFrame=(this.currentFrame+1)%this.frames; }
+}
+
+// ----- Fighter -----
+class Fighter{
+  constructor(x,sprites,controls,faceRight=true){
+    this.x=x; this.y=300; this.width=50; this.height=80;
+    this.velX=0; this.velY=0; this.speed=5; this.jumpPower=-15;
+    this.onGround=true; this.controls=controls; this.isAttacking=false; this.hp=100;
+    this.faceRight=faceRight; this.projectiles=[]; this.combo=0; this.sprites=sprites; this.state="idle";
+  }
+  draw(){ let sprite=this.sprites[this.state]||this.sprites["idle"]; sprite.draw(ctx,this.x,this.y);
+    for(let p of this.projectiles){ if(p.effect){ let img=new Image(); img.src="https://i.imgur.com/FireEffect.png"; ctx.drawImage(img,p.x,p.y,50,50); }
+      else { ctx.fillStyle="cyan"; ctx.beginPath(); ctx.arc(p.x,p.y,8,0,Math.PI*2); ctx.fill(); } } }
+  update(){ this.x+=this.velX; this.y+=this.velY; this.velY+=1;
+    if(this.y+this.height>=380){ this.y=380-this.height; this.velY=0; this.onGround=true; }
+    this.x=Math.max(0,Math.min(canvas.width-this.width,this.x));
+    for(let p of this.projectiles){ p.x+=p.vx; }
+    this.projectiles=this.projectiles.filter(p=>p.x>0&&p.x<canvas.width);
+    if(this.isAttacking) this.state="attack"; else if(!this.onGround) this.state="jump";
+    else if(this.velX!==0) this.state="walk"; else this.state="idle"; }
+}
+
+// ----- キャラクターとステージ -----
+const characters=[
+  {name:"Red",sprites:{idle:new Sprite("https://i.imgur.com/XD6v7tV.png",50,80,4),walk:new Sprite("https://i.imgur.com/pa2sbGj.png",50,80,6),jump:new Sprite("https://i.imgur.com/Hm60t1r.png",50,80,2),attack:new Sprite("https://i.imgur.com/TLfTj1D.png",50,80,3),special:new Sprite("https://i.imgur.com/5fX68xj.png",50,80,4)}},
+  {name:"Blue",sprites:{idle:new Sprite("https://i.imgur.com/2sPnsmE.png",50,80,4),walk:new Sprite("https://i.imgur.com/KaI5HhS.png",50,80,6),jump:new Sprite("https://i.imgur.com/8UOX8uX.png",50,80,2),attack:new Sprite("https://i.imgur.com/EKkL9Gn.png",50,80,3),special:new Sprite("https://i.imgur.com/o4jD7Jq.png",50,80,4)}}
+];
+const stages=[
+  {name:"Forest",bg:"https://i.imgur.com/fT3uQxk.png",ground:"https://i.imgur.com/1F5FqkV.png"},
+  {name:"Desert",bg:"https://i.imgur.com/8y6nT7Z.png",ground:"https://i.imgur.com/e8aHFG5.png"}
+];
+
+let p1Selection=0,p2Selection=1,stageSelection=0;
+let p1,p2,gameOver=false,roundActive=false,stage=0; // stage:0=キャラ選択,1=ステージ選択,2=ゲーム中
+
+// ----- キー操作 -----
+let keys={};
+document.addEventListener("keydown",e=>{ keys[e.key]=true; });
+document.addEventListener("keyup",e=>{ keys[e.key]=false; });
+
+// ----- 画面描画 -----
+function drawCharacterSelect(){
+  ctx.fillStyle="black"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="white"; ctx.font="30px sans-serif"; ctx.fillText("P1: Choose Character (A/D, SPACE to confirm)",50,50);
+  characters.forEach((c,i)=>{ ctx.fillStyle=(i===p1Selection)?"yellow":"white"; ctx.fillText(c.name,50,100+i*40); });
+}
+function drawStageSelect(){
+  ctx.fillStyle="black"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="white"; ctx.font="30px sans-serif"; ctx.fillText("Choose Stage (A/D, SPACE to start)",50,50);
+  stages.forEach((s,i)=>{ ctx.fillStyle=(i===stageSelection)?"yellow":"white"; ctx.fillText(s.name,50,100+i*40); });
+}
+function drawBackground(){
+  let bg=new Image(); bg.src=stages[stageSelection].bg;
+  let ground=new Image(); ground.src=stages[stageSelection].ground;
+  ctx.drawImage(bg,0,0,800,380); ctx.drawImage(ground,0,380,800,20);
+}
+
+// ----- 操作反映 -----
+function handleControls(player){
+  player.velX=0;
+  if(keys[player.controls.left]){player.velX=-player.speed; player.faceRight=false;}
+  if(keys[player.controls.right]){player.velX=player.speed; player.faceRight=true;}
+  if(keys[player.controls.jump]&&player.onGround){player.velY=player.jumpPower; player.onGround=false;}
+  if(keys[player.controls.attack] && !player.isAttacking){ player.isAttacking=true; punchSound.play(); setTimeout(()=>player.isAttacking=false,200);}
+  if(keys[player.controls.special]){ performSpecial(player); keys[player.controls.special]=false; }
+}
+
+// ----- 攻撃判定 -----
+function checkHit(attacker,defender){
+  if(attacker.isAttacking){
+    let range={x:attacker.x+(attacker.faceRight?attacker.width:-20),y:attacker.y+20,w:20,h:20};
+    if(range.x<defender.x+defender.width && range.x+range.w>defender.x && range.y<defender.y+defender.height && range.y+range.h>defender.y){
+      defender.hp=Math.max(0,defender.hp-10*(++attacker.combo)); showComboEffect(defender.x,defender.y,attacker.combo); hitSound.play();
+    }
+  }
+  for(let p of attacker.projectiles){
+    if(p.x>defender.x && p.x<defender.x+defender.width && p.y>defender.y && p.y<defender.y+defender.height){
+      defender.hp=Math.max(0,defender.hp-8); hitSound.play(); attacker.projectiles=attacker.projectiles.filter(b=>b!==p);
+    }
+  }
+}
+
+// ----- コンボエフェクト -----
+function showComboEffect(x,y,combo){
+  ctx.fillStyle="yellow"; ctx.font="20px sans-serif"; ctx.fillText("COMBO x"+combo,x,y-10);
+}
+
+// ----- 必殺技 -----
+let flashAlpha=0;
+function performSpecial(player){
+  player.state="special";
+  player.projectiles.push({x:player.x+player.width/2,y:player.y+player.height/2,vx:player.faceRight?15:-15,effect:true});
+  flashScreen(); specialSound.play();
+}
+function flashScreen(){ flashAlpha=0.7; }
+function drawFlash(){ if(flashAlpha>0){ ctx.fillStyle=`rgba(255,255,255,${flashAlpha})`; ctx.fillRect(0,0,canvas.width,canvas.height); flashAlpha-=0.05; } }
+
+// ----- HP描画 -----
+function drawHP(player,x,y){ ctx.fillStyle="white"; ctx.fillRect(x,y,104,14); let color=player.hp>60?"green":player.hp>30?"yellow":"red"; ctx.fillStyle=color; ctx.fillRect(x+2,y+2,player.hp,10); }
+
+// ----- KO -----
+function drawKO(){ ctx.fillStyle="white"; ctx.font="80px sans-serif"; ctx.fillText("K.O.",canvas.width/2-80,canvas.height/2); koSound.play(); }
+
+// ----- ゲームループ -----
+function gameLoop(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(stage===0){ drawCharacterSelect();
+    if(keys["d"]) p1Selection=(p1Selection+1)%characters.length;
+    if(keys["a"]) p1Selection=(p1Selection-1+characters.length)%characters.length;
+    if(keys[" "]){ stage=1; startSound.play(); keys[" "]=false; }
+  } else if(stage===1){ drawStageSelect();
+    if(keys["d"]) stageSelection=(stageSelection+1)%stages.length;
+    if(keys["a"]) stageSelection=(stageSelection-1+stages.length)%stages.length;
+    if(keys[" "]){ stage=2;
+      p1=new Fighter(100,characters[p1Selection].sprites,{left:"a",right:"d",jump:"w",attack:" ",special:"q"});
+      p2=new Fighter(650,characters[p2Selection].sprites,{left:"ArrowLeft",right:"ArrowRight",jump:"ArrowUp",attack:"Enter",special:"/"}); roundActive=true;
+      keys[" "]=false;
+    }
+  } else if(stage===2){
+    drawBackground(); drawFlash();
+    if(!gameOver){ handleControls(p1); handleControls(p2); p1.update(); p2.update(); checkHit(p1,p2); check
